@@ -19,6 +19,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await db().query("DELETE FROM chats");
+  await db().query("DELETE FROM reports");
   await db().query("DELETE FROM users"); // un TRUNCATE CASCADE viderait aussi les sessions
   await keysDb().query("TRUNCATE chat_keys");
   await db().query("UPDATE staff SET last_seen_at = now(), available = true");
@@ -137,12 +138,13 @@ describe("droits d'accès (E7, E8)", () => {
     const id = "00000000-0000-4000-8000-000000000000";
     const staffRoutes: [string, unknown?][] = [["staff/state"], ["staff/take", { id }], ["staff/message", { text: "x" }],
       ["staff/end", { outcome: "La personne a eu ses réponses" }], ["staff/available", { on: true }]];
-    const adminRoutes: [string, unknown?][] = [["admin/staff"], ["admin/decide", { id, decision: { action: "suspend", note: "x" } }]];
+    const adminRoutes: [string, unknown?][] = [["admin/staff"], ["admin/decide", { id, decision: { action: "suspend", note: "x" } }],
+      ["admin/reports"], ["admin/reports/read", { id }], ["admin/reports/reply", { id, reply: "x" }]];
     for (const [path, body] of [...staffRoutes, ...adminRoutes]) expect((await v.call(path, body)).status, path).toBe(401);
     for (const [path, body] of staffRoutes) expect((await admin.call(path, body)).status, `admin ${path}`).toBe(403);
     for (const [path, body] of adminRoutes) expect((await camille.b.call(path, body)).status, `spécialiste ${path}`).toBe(403);
-    for (const path of ["visitor/message", "visitor/history/read", "visitor/keep"]) {
-      const body = path.endsWith("message") ? { text: "x" } : path.endsWith("read") ? { id } : null;
+    for (const path of ["visitor/message", "visitor/history/read", "visitor/keep", "visitor/report"]) {
+      const body = path.endsWith("message") ? { text: "x" } : path.endsWith("read") ? { id } : path.endsWith("report") ? { reason: "Autre", note: "", share: false } : null;
       expect((await new Browser().call(path, body)).status, path).toBe(401);
     }
   });
@@ -251,6 +253,64 @@ describe("compte usager (E15 à E18)", () => {
     const b = new Browser();
     const tries = await Promise.all(Array.from({ length: 11 }, () => b.call("visitor/login", { pseudo: "Cible", password: "x", keep: false })));
     expect(tries.map((r) => r.status).sort()).toEqual([...Array(10).fill(401), 429]);
+  });
+});
+
+describe("signalement", () => {
+  const report = { reason: "Propos jugeants", note: "NOTE-SECRETE", share: true };
+  const reports = async () => (await admin.ok("admin/reports"));
+
+  it("se fait sans compte, survit à l'effacement du chat et reçoit une réponse", async () => {
+    const v = await chatting();
+    const { code } = await v.ok("visitor/report", report);
+    expect(code).toMatch(/^([A-Z2-7]{4}-){3}[A-Z2-7]{4}$/);
+    await v.ok("visitor/quit", null);
+    expect(await n("chats")).toBe(0);
+
+    const [r] = await reports();
+    expect(r).toMatchObject({ reason: "Propos jugeants", note: "NOTE-SECRETE", staffName: "Camille Exemple", hasCopy: true, closedAt: null });
+    expect((await admin.ok("admin/reports/read", { id: r.id }))[0].text).toBe("PHRASE-SECRETE");
+    expect(await n("audit WHERE action = 'read_report_copy'")).toBe(1);
+
+    const later = new Browser();
+    expect((await later.ok("visitor/report/follow", { code })).reply).toBeNull();
+    await admin.ok("admin/reports/reply", { id: r.id, reply: "Merci, nous avons agi." });
+    expect((await later.ok("visitor/report/follow", { code: code.toLowerCase().replaceAll("-", " ") })).reply).toBe("Merci, nous avons agi.");
+    // La copie de l'échange disparaît avec sa clé ; il ne reste que la clé du signalement.
+    expect((await admin.call("admin/reports/read", { id: r.id })).status).toBe(404);
+    expect([await n("reports WHERE copy_enc IS NOT NULL"), await n("chat_keys", keysDb())]).toEqual([0, 1]);
+    expect((await admin.call("admin/reports/reply", { id: r.id, reply: "x" })).status).toBe(409);
+    expect((await later.call("visitor/report/follow", { code: "AAAA-AAAA-AAAA-AAAA" })).status).toBe(404);
+  });
+
+  it("ne joint pas l'échange sans accord et n'écrit rien en clair", async () => {
+    const v = await chatting();
+    const { code } = await v.ok("visitor/report", { ...report, share: false });
+    const [r] = await reports();
+    expect(r.hasCopy).toBe(false);
+    expect((await admin.call("admin/reports/read", { id: r.id })).status).toBe(404);
+    const raw = Object.values((await db().query("SELECT * FROM reports")).rows[0]).map((x) => (Buffer.isBuffer(x) ? x.toString("latin1") : String(x))).join();
+    for (const secret of ["NOTE-SECRETE", code, code.replaceAll("-", "")]) expect(raw).not.toContain(secret);
+  });
+
+  it("n'est possible qu'avec une discussion, et n'en laisse rien si l'envoi échoue", async () => {
+    const v = new Browser();
+    await v.ok("visitor/start", ask());
+    expect((await v.call("visitor/report", report)).status).toBe(409); // personne n'a encore répondu
+    expect(await n("chat_keys", keysDb())).toBe(1);
+  });
+
+  it("respecte les durées", async () => {
+    const v = await chatting();
+    await v.ok("visitor/report", report);
+    await v.ok("visitor/quit", null);
+    await db().query("UPDATE reports SET created_at = now() - interval '89 days'"); await purge();
+    expect((await reports())[0].hasCopy).toBe(true);
+    await db().query("UPDATE reports SET created_at = now() - interval '91 days'"); await purge();
+    expect((await reports())[0]).toMatchObject({ hasCopy: false, note: "NOTE-SECRETE" });
+    await admin.ok("admin/reports/reply", { id: (await reports())[0].id, reply: "ok" });
+    await db().query("UPDATE reports SET closed_at = now() - interval '31 days'"); await purge();
+    expect([await n("reports"), await n("chat_keys", keysDb())]).toEqual([0, 0]);
   });
 });
 

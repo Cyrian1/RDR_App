@@ -23,11 +23,11 @@ export function open(key: Buffer, sealed: Buffer, context: string): Buffer {
 }
 
 /** Une sous-clé par usage, dérivée de la clé maître. */
-export function subkey(purpose: "wrap" | "totp" | "pseudo" | "pseudo-lookup"): Buffer {
+export function subkey(purpose: "wrap" | "totp" | "pseudo" | "pseudo-lookup" | "report-code"): Buffer {
   return Buffer.from(hkdfSync("sha256", env.masterKey, "", `rdr/${purpose}`, 32));
 }
 
-/* ---------- Une clé par chat, dans une base séparée ---------- */
+/* ---------- Une clé par chat (et par signalement), dans une base séparée ---------- */
 
 export async function createChatKey(chatId: string): Promise<Buffer> {
   const key = randomBytes(32);

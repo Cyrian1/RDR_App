@@ -6,7 +6,7 @@ import { CHECK_KEYS } from "../src/lib/texts";
 
 export async function reset() {
   await migrate();
-  await db().query("TRUNCATE users, staff, sessions, chats, messages, stats, audit CASCADE");
+  await db().query("TRUNCATE users, staff, sessions, chats, messages, stats, audit, reports CASCADE");
   await keysDb().query("TRUNCATE chat_keys");
 }
 

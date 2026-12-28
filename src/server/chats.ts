@@ -189,6 +189,13 @@ export async function visitorKeep(c: Db, sessionHash: Buffer, userId: string) {
   return rowCount === 1;
 }
 
+/** Le chat qu'un usager peut signaler : en cours, ou terminé et pas encore effacé. */
+export async function chatForReport(session: VisitorSession) {
+  const { rows } = await db().query("SELECT id, staff_id FROM chats WHERE session_hash = $1 AND staff_id IS NOT NULL", [session.hash]);
+  if (!rows[0]) throw new AppError(409, "Il n’y a plus de discussion à signaler.");
+  return { staffId: rows[0].staff_id as string, messages: async () => readMessages(rows[0].id, await keyOf(rows[0].id)) };
+}
+
 /* ==================== Historique ==================== */
 
 export async function listHistory(userId: string) {

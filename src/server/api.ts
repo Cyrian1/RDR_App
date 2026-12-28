@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CHECK_KEYS, MAX_MESSAGE, OUTCOMES, RATINGS, STATE_KEYS, SUBJECTS } from "../lib/texts";
+import { CHECK_KEYS, MAX_MESSAGE, OUTCOMES, RATINGS, REPORT_REASONS, STATE_KEYS, SUBJECTS } from "../lib/texts";
 import * as accounts from "./accounts";
 import * as chats from "./chats";
 import { db } from "./db";
@@ -7,6 +7,7 @@ import { env } from "./env";
 import { AppError, unauthorized } from "./errors";
 import { hours, isOpen } from "./hours";
 import { limit } from "./limits";
+import * as reports from "./reports";
 import * as sessions from "./sessions";
 import * as staff from "./staff";
 
@@ -80,6 +81,17 @@ export const routes: Record<string, Handler> = {
   "POST visitor/rating": on(z.strictObject({ value: z.enum(RATINGS) }), async (ctx, { value }) => {
     limit("rating", (await visitor(ctx)).hash.toString("hex"), 3, 3600);
     await chats.count(db(), "rating", value);
+  }),
+  "POST visitor/report": on(
+    z.strictObject({ reason: z.enum(REPORT_REASONS), note: z.string().trim().max(MAX_MESSAGE), share: z.boolean() }),
+    async (ctx, body) => {
+      const s = await visitor(ctx);
+      limit("report", s.hash.toString("hex"), 5, 3600);
+      return reports.createReport(s, body);
+    }),
+  "POST visitor/report/follow": on(z.strictObject({ code: text(40) }), async (ctx, { code }) => {
+    limit("follow", ctx.ip, 30, 900);
+    return reports.followReport(code);
   }),
   /** « Quitter vite » et déconnexion : la discussion se termine et la session disparaît. */
   "POST visitor/quit": on(nothing, async (ctx) => {
@@ -173,6 +185,9 @@ export const routes: Record<string, Handler> = {
       ]),
     }),
     async (ctx, b) => staff.decide(await admin(ctx), b.id, b.decision)),
+  "GET admin/reports": async (ctx) => { await admin(ctx); return reports.listReports(); },
+  "POST admin/reports/read": on(z.strictObject({ id }), async (ctx, b) => reports.readCopy(await admin(ctx), b.id)),
+  "POST admin/reports/reply": on(z.strictObject({ id, reply: text(MAX_MESSAGE) }), async (ctx, b) => reports.replyReport(await admin(ctx), b.id, b.reply)),
 };
 
 const MAX_BODY = 32 * 1024;

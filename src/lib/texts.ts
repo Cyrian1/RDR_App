@@ -22,6 +22,10 @@ export const OUTCOMES = [
 
 export const RATINGS = ["Oui", "Un peu", "Non"] as const;
 
+export const REPORT_REASONS = [
+  "Propos jugeants", "Information dangereuse", "Demande déplacée", "Contact hors du site", "Autre",
+] as const;
+
 /** Contrôles à faire avant d'approuver un spécialiste. */
 export const CHECKS = {
   identity: "Identité vérifiée",
