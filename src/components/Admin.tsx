@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { api, useAction, useLive } from "../lib/client";
 import { CHECK_KEYS, CHECKS, type Check } from "../lib/texts";
+import { Reports, type Report } from "./Reports";
 import { Brand, Choice, Err, Modal } from "./ui";
 
 type Status = "pending" | "approved" | "suspended" | "refused";
@@ -18,6 +19,9 @@ const day = (iso: string) => new Date(iso).toLocaleDateString("fr-FR", { day: "n
 
 export function Admin({ siteName, onLost }: { siteName: string; onLost: () => void }) {
   const { data, offline, refresh } = useLive<Account[]>("admin/staff", "staff", true, onLost);
+  const reports = useLive<Report[]>("admin/reports", "staff", true, onLost);
+  const [section, setSection] = useState<"staff" | "reports">("staff");
+  const open = reports.data?.filter((r) => !r.closedAt).length ?? 0;
   const [tab, setTab] = useState<Status>("pending");
   const [selected, setSelected] = useState("");
   const { error, run } = useAction();
@@ -31,6 +35,13 @@ export function Admin({ siteName, onLost }: { siteName: string; onLost: () => vo
       </header>
       {offline && <p role="status" className="offline">Connexion perdue. On réessaie…</p>}
       <Err>{error}</Err>
+      <nav className="sections" aria-label="Rubriques">
+        <Choice label="Rubrique" value={section} onChange={setSection} options={[["staff", "Spécialistes"], ["reports", `Signalements (${open})`]]} />
+      </nav>
+      {section === "reports" ? <Reports list={reports.data ?? []} refresh={reports.refresh} openAccount={(id) => {
+        const a = data?.find((x) => x.id === id);
+        if (a) { setTab(a.status); setSelected(a.id); setSection("staff"); }
+      }} /> :
       <main className={`desk${account ? " open" : ""}`}>
         <div className="list">
           <h1>Spécialistes</h1>
@@ -51,7 +62,7 @@ export function Admin({ siteName, onLost }: { siteName: string; onLost: () => vo
           {account ? <File key={account.id + account.status} a={account} refresh={refresh} back={() => setSelected("")} />
             : <p className="empty">Choisissez un dossier.</p>}
         </section>
-      </main>
+      </main>}
     </div>
   );
 }

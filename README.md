@@ -43,7 +43,8 @@ Une seule application TypeScript : Next.js pour les pages et l'API, un serveur N
 - **Ne sauvegardez pas la base des clés avec la base principale** : c'est ce qui rend une vieille sauvegarde illisible. En contrepartie, perdre la base des clés perd les historiques.
 - **Sans compte** : le chat s'efface quand l'usager le demande, 15 minutes après la fin, ou une heure après le dernier message si la séance est coupée.
 - **Avec compte** : rien n'est gardé sans un choix explicite. Un compte inactif 12 mois est supprimé.
-- **Spécialistes** : approuvés par un administrateur, code à usage unique obligatoire, une séance à la fois, plus aucun accès après la clôture. L'administrateur ne peut pas lire les chats.
+- **Spécialistes** : approuvés par un administrateur, code à usage unique obligatoire, une séance à la fois, plus aucun accès après la clôture. L'administrateur ne lit un chat que si l'usager l'a joint à un signalement, et chaque lecture est tracée.
+- **Signalements** : sans compte, avec un numéro de suivi. La copie du chat est détruite dès la réponse (90 jours au plus), le reste 30 jours après.
 - **Journaux** : ni message, ni pseudo, ni adresse IP dans ceux de l'application. Ceux de l'hébergeur et de PostgreSQL sont à régler à part.
 - Le chiffrement a lieu sur le serveur : ce n'est pas du bout en bout.
 
@@ -54,8 +55,8 @@ Une seule application TypeScript : Next.js pour les pages et l'API, un serveur N
 ## Avant l'ouverture
 
 - Relecture des textes d'urgence, suicide et mineurs par des professionnels.
-- Avis juridique, DPO, analyse d'impact, mentions légales et page sur la vie privée.
+- Avis juridique, DPO et analyse d'impact.
+- Compléter les pages légales : `grep -rn "<Todo>" src/app`. Si une durée de conservation change dans le code, la changer aussi dans `src/app/confidentialite/page.tsx`.
 - Hébergeur certifié pour les données de santé (HDS).
 - Test de sécurité par un tiers.
-- Bouton « Signaler » avec suivi, pour les usagers.
 - Retirer l'en-tête `X-Robots-Tag` de `next.config.ts` pour être référencé.

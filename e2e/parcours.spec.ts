@@ -102,6 +102,41 @@ test("parcours complet : approbation, discussion, historique, mineur, départ", 
     await visitor.getByRole("button", { name: "Fermer" }).click();
   });
 
+  await test.step("un signalement, et sa réponse", async () => {
+    await visitor.getByRole("button", { name: "Signaler" }).click();
+    await visitor.getByRole("button", { name: "Propos jugeants" }).click();
+    await visitor.getByLabel("Que s’est-il passé").fill(`Remarque ${p}`);
+    await visitor.getByLabel("Joindre la discussion").check();
+    await shot(visitor, "signaler");
+    await visitor.getByRole("button", { name: "Envoyer", exact: true }).last().click();
+    const code = await visitor.locator(".code").innerText();
+    await shot(visitor, "numero");
+    await visitor.getByRole("button", { name: "C’est noté" }).click();
+
+    await admin.getByRole("button", { name: /^Signalements/ }).click();
+    const mine = admin.locator(".detail", { hasText: `Remarque ${p}` });
+    for (const item of await admin.locator(".item").all()) {
+      await item.click();
+      if (await mine.isVisible()) break;
+      const back = admin.getByRole("button", { name: "Retour à la liste" });
+      if (await back.isVisible()) await back.click();
+    }
+    await mine.getByRole("button", { name: "Lire la discussion jointe" }).click();
+    await expect(mine.getByText("Je serai avec deux amis.")).toBeVisible();
+    await shot(admin, "signalement");
+    await mine.getByLabel("Réponse à l’usager").fill("Merci, nous en avons parlé.");
+    await mine.getByRole("button", { name: "Répondre et clore" }).click();
+    await expect(mine.getByText("Réponse envoyée")).toBeVisible();
+
+    const later = await person(browser, problems);
+    await later.goto("/");
+    await later.getByRole("button", { name: "Suivre un signalement" }).click();
+    await later.getByLabel("Votre numéro").fill(code);
+    await later.getByRole("button", { name: "Voir la réponse" }).click();
+    await expect(later.getByText("Merci, nous en avons parlé.")).toBeVisible();
+    await shot(later, "suivi");
+  });
+
   await test.step("clôture, puis compte pour garder l'historique", async () => {
     await pro.getByRole("button", { name: "Clôturer" }).click();
     await pro.getByRole("button", { name: "La personne a eu ses réponses" }).click();
@@ -160,4 +195,20 @@ test("les pages bloquent tout script ou service extérieur", async ({ request })
     expect(h["cache-control"]).toContain("no-store");
     expect(h["referrer-policy"]).toBe("no-referrer");
   }
+});
+
+test("les pages légales s'ouvrent et gardent « Urgence » et « Quitter vite »", async ({ browser }) => {
+  const problems: string[] = [];
+  const page = await person(browser, problems);
+  for (const [link, title] of [["Vie privée", "Vie privée"], ["Règles du chat", "Règles du chat"], ["Mentions légales", "Mentions légales"]] as const) {
+    await page.goto("/");
+    await page.getByRole("link", { name: link }).click();
+    await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Quitter vite" })).toBeVisible();
+    await expect(page).toHaveTitle("Accueil");
+    await shot(page, link.replace(/\W/g, "-"));
+  }
+  await page.getByRole("button", { name: "Urgence" }).click();
+  await expect(page.getByRole("link", { name: "Appeler le 15" })).toBeVisible();
+  expect(problems).toEqual([]);
 });

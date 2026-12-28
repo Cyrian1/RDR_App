@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { api, useAction, useLive } from "../lib/client";
-import { RATINGS, STATES, SUBJECTS, type VisitorState } from "../lib/texts";
-import { ArrowIcon, Brand, Choice, Composer, Emergency, Err, Field, Log, Modal, PhoneIcon, type Message } from "./ui";
+import { RATINGS, REPORT_REASONS, STATES, SUBJECTS, type VisitorState } from "../lib/texts";
+import { SiteHeader, useQuit } from "./SiteHeader";
+import { ArrowIcon, Choice, Composer, Emergency, Err, Field, Log, Modal, type Message } from "./ui";
 
 type Chat = {
   status: "waiting" | "active" | "closed"; minor: boolean; urgent: boolean; pseudo: string; kept: boolean;
@@ -12,7 +13,7 @@ type State = {
   open: boolean; hours: { from: number; to: number };
   user: { pseudo: string; keepHistory: boolean } | null; chat: Chat | null;
 };
-type Screen = "home" | "entry" | "minor" | "request" | "signup" | "login" | "history" | "erased";
+type Screen = "home" | "entry" | "minor" | "request" | "signup" | "login" | "history" | "erased" | "follow";
 
 const ANIMALS = ["Loutre", "Comète", "Tilleul", "Galet", "Mésange", "Renard", "Bruyère", "Écume", "Hibou", "Érable"];
 const randomPseudo = () => `${ANIMALS[Math.floor(Math.random() * ANIMALS.length)]} ${Math.floor(Math.random() * 990) + 10}`;
@@ -42,11 +43,7 @@ export function Visitor({ siteName, exitUrl, initial }: { siteName: string; exit
     return () => removeEventListener("pageshow", f);
   }, []);
 
-  function quit() {
-    document.body.hidden = true;
-    navigator.sendBeacon("/api/visitor/quit", new Blob(["null"], { type: "application/json" }));
-    location.replace(exitUrl); // remplace l'entrée : « Précédent » ne ramène pas ici
-  }
+  const quit = useQuit(exitUrl);
   const go = (s: Screen) => setScreen(s);
   const goHome = () => { if (state.user) go("history"); else go("home"); };
 
@@ -59,6 +56,7 @@ export function Visitor({ siteName, exitUrl, initial }: { siteName: string; exit
   else if (screen === "entry") view = <Entry pseudo={pseudo || randomPseudo} setPseudo={setPseudo} go={go} goHome={goHome} />;
   else if (screen === "minor") view = <Minor pseudo={pseudo} open={state.open} refresh={refresh} go={go} onEmergency={() => setEmergency(true)} />;
   else if (screen === "request") view = <Request pseudo={state.user?.pseudo ?? pseudo} refresh={refresh} go={go} goHome={goHome} user={state.user !== null} onEmergency={() => setEmergency(true)} />;
+  else if (screen === "follow") view = <Follow back={() => go("home")} />;
   else if (screen === "erased") view = (
     <main className="scroll"><div className="page">
       <h1>Discussion supprimée</h1>
@@ -71,11 +69,7 @@ export function Visitor({ siteName, exitUrl, initial }: { siteName: string; exit
 
   return (
     <div className="app">
-      <header className="header">
-        <Brand name={siteName} />
-        <button type="button" className="btn redsoft sm" onClick={() => setEmergency(true)}><PhoneIcon />Urgence</button>
-        <button type="button" className="btn sm" onClick={quit}>Quitter vite</button>
-      </header>
+      <SiteHeader siteName={siteName} exitUrl={exitUrl} onEmergency={() => setEmergency(true)} />
       {offline && <p role="status" className="offline">Connexion perdue. On réessaie…</p>}
       {view}
       {emergency && <Emergency onClose={() => setEmergency(false)} />}
@@ -127,6 +121,12 @@ function Home({ state, go }: { state: State; go: Go }) {
         <h2>La réduction des risques, c’est quoi ?</h2>
         <p>Limiter les dangers liés aux drogues, en partant de là où vous en êtes.</p>
       </section>
+      <footer className="foot">
+        <a href="/confidentialite">Vie privée</a>
+        <a href="/conditions">Règles du chat</a>
+        <a href="/mentions-legales">Mentions légales</a>
+        <button type="button" className="link" onClick={() => go("follow")}>Suivre un signalement</button>
+      </footer>
     </div></main>
   );
 }
@@ -164,6 +164,7 @@ function Entry({ pseudo, setPseudo, go, goHome }: { pseudo: string | (() => stri
         <span className="small muted">Sans justificatif.</span>
         <Err>{missing && "Indiquez votre âge pour continuer."}</Err>
       </div>
+      <p className="small">En continuant, vous acceptez les <a href="/conditions">règles du chat</a>. Lisez aussi <a href="/confidentialite">ce que deviennent vos messages</a>.</p>
       <button type="button" className="btn" onClick={next}>Continuer</button>
     </div></main>
   );
@@ -256,6 +257,7 @@ function Waiting({ chat, state, refresh, onEmergency, onCancel }: { chat: Chat; 
 function ActiveChat({ chat, typing, sendTyping, refresh }: { chat: Chat; typing: boolean; sendTyping: () => void; refresh: Refresh }) {
   const [draft, setDraft] = useState("");
   const [confirm, setConfirm] = useState(false);
+  const [report, setReport] = useState(false);
   const send = useAction();
   const end = useAction();
   return (
@@ -266,12 +268,14 @@ function ActiveChat({ chat, typing, sendTyping, refresh }: { chat: Chat; typing:
           <h1>{chat.staffName}</h1>
           <p className="small muted">{chat.staffPresent ? "Spécialiste RDR vérifié" : "Connexion interrompue. Restez ici."}</p>
         </div>
+        <button type="button" className="link" onClick={() => setReport(true)}>Signaler</button>
         <button type="button" className="btn soft sm" onClick={() => setConfirm(true)}>Terminer</button>
       </div>
       <Log messages={chat.messages} mine="visitor" other={chat.staffName} typing={typing} />
       <Composer label="Votre message" value={draft} busy={send.busy} error={send.error}
         onChange={(v) => { setDraft(v); if (v) sendTyping(); }}
         onSend={() => { if (draft.trim()) void send.run(async () => { await api("visitor/message", { text: draft }); setDraft(""); await refresh(); }); }} />
+      {report && <Report staffName={chat.staffName} onClose={() => setReport(false)} />}
       {confirm && (
         <Modal small label="Terminer la discussion" onClose={() => setConfirm(false)}>
           <h2>Terminer la discussion ?</h2>
@@ -288,6 +292,7 @@ function ActiveChat({ chat, typing, sendTyping, refresh }: { chat: Chat; typing:
 
 function Ended({ chat, user, refresh, go }: { chat: Chat; user: boolean; refresh: Refresh; go: Go }) {
   const [rating, setRating] = useState<(typeof RATINGS)[number] | "">("");
+  const [report, setReport] = useState(false);
   const { busy, error, run } = useAction();
   return (
     <main className="scroll"><div className="page">
@@ -317,7 +322,70 @@ function Ended({ chat, user, refresh, go }: { chat: Chat; user: boolean; refresh
           : <Choice label="Votre avis" options={RATINGS.map((r) => [r, r] as const)} value={rating}
               onChange={(r) => { setRating(r); void api("visitor/rating", { value: r }).catch(() => {}); }} />}
       </div>
+      <button type="button" className="link" onClick={() => setReport(true)}>Signaler un problème</button>
+      {report && <Report staffName={chat.staffName} onClose={() => setReport(false)} />}
     </div></main>
+  );
+}
+
+function Report({ staffName, onClose }: { staffName: string; onClose: () => void }) {
+  const [reason, setReason] = useState<(typeof REPORT_REASONS)[number] | "">("");
+  const [note, setNote] = useState("");
+  const [share, setShare] = useState(false);
+  const [code, setCode] = useState("");
+  const { busy, error, run, setError } = useAction();
+  if (code) return (
+    <Modal small label="Signalement envoyé" onClose={onClose}>
+      <h2>Signalement envoyé</h2>
+      <p>Notez ce numéro pour lire la réponse. Il ne sera plus affiché.</p>
+      <p className="code">{code}</p>
+      <p className="small muted">Sur l’accueil, choisissez « Suivre un signalement ».</p>
+      <button type="button" className="btn" onClick={onClose}>C’est noté</button>
+    </Modal>
+  );
+  return (
+    <Modal label="Signaler un problème" onClose={onClose}>
+      <h2>Signaler un problème</h2>
+      <p>Une autre personne que {staffName} le lira.</p>
+      <Choice label="Motif" options={REPORT_REASONS.map((r) => [r, r] as const)} value={reason} onChange={(r) => { setReason(r); setError(""); }} />
+      <div className="field">
+        <label htmlFor="report">Que s’est-il passé ? (facultatif)</label>
+        <textarea id="report" rows={3} maxLength={2000} autoComplete="off" value={note} onChange={(e) => setNote(e.target.value)} />
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
+        <span>Joindre la discussion<br /><span className="small muted plain">Gardée jusqu’à la réponse, 90 jours au plus.</span></span>
+      </label>
+      <Err>{error}</Err>
+      <button type="button" className="btn" disabled={busy} onClick={() => {
+        if (!reason) setError("Choisissez un motif.");
+        else void run(async () => setCode((await api<{ code: string }>("visitor/report", { reason, note, share })).code));
+      }}>Envoyer</button>
+      <button type="button" className="btn soft" onClick={onClose}>Annuler</button>
+    </Modal>
+  );
+}
+
+function Follow({ back }: { back: () => void }) {
+  const [code, setCode] = useState("");
+  const [found, setFound] = useState<{ reason: string; date: string; reply: string | null } | null>(null);
+  const { busy, error, run } = useAction();
+  return (
+    <main className="scroll"><form className="page" onSubmit={(e) => {
+      e.preventDefault();
+      setFound(null);
+      void run(async () => setFound(await api("visitor/report/follow", { code })));
+    }}>
+      <button type="button" className="link" onClick={back}>Retour</button>
+      <h1>Suivre un signalement</h1>
+      <Field label="Votre numéro" maxLength={40} value={code} onChange={(e) => setCode(e.target.value)} />
+      <Err>{error}</Err>
+      <button type="submit" className="btn" disabled={busy}>Voir la réponse</button>
+      {found && <div className="card" role="status">
+        <strong>{found.reason}, signalé le {new Date(found.date).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}</strong>
+        <p className="wrap">{found.reply ?? "Pas encore de réponse. Revenez plus tard."}</p>
+      </div>}
+    </form></main>
   );
 }
 
